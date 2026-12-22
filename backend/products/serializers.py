@@ -37,6 +37,7 @@ class ProductListSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "slug",
+            "brand",
             "category",
             "price",
             "size",
@@ -87,6 +88,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
         queryset=Category.objects.all(), source="category", write_only=True, required=False
     )
     category_name = serializers.CharField(write_only=True, required=False)
+    name = serializers.CharField(max_length=200, required=False, allow_blank=True)
 
     class Meta:
         model = Product
@@ -94,6 +96,7 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             "id",
             "name",
             "slug",
+            "brand",
             "description",
             "category",
             "category_id",
@@ -112,8 +115,30 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         category_name = attrs.pop("category_name", None)
         if not attrs.get("category") and category_name:
-            cat, _ = Category.objects.get_or_create(name=category_name.strip())
+            clean_name = category_name.strip()
+            cat = Category.objects.filter(name__iexact=clean_name).first()
+            if not cat:
+                cat, _ = Category.objects.get_or_create(name=clean_name)
             attrs["category"] = cat
         if not self.instance and not attrs.get("category"):
             raise serializers.ValidationError({"category_id": "A category is required."})
+
+        # Derive name automatically if omitted (e.g. Shoes using brand or Others using description)
+        if not self.instance and not (attrs.get("name") or "").strip():
+            brand = (attrs.get("brand") or "").strip()
+            desc = (attrs.get("description") or "").strip()
+            color = (attrs.get("color") or "").strip()
+            cat_obj = attrs.get("category")
+            if brand:
+                attrs["name"] = brand[:200]
+            elif desc:
+                first_line = desc.splitlines()[0].strip()
+                attrs["name"] = (first_line[:57] + "...") if len(first_line) > 60 else first_line
+            elif color and cat_obj:
+                attrs["name"] = f"{color} {cat_obj.name}"[:200]
+            else:
+                raise serializers.ValidationError({"name": "A product name or description is required."})
+        elif "name" in attrs and not (attrs.get("name") or "").strip() and self.instance:
+            attrs.pop("name")
+
         return attrs

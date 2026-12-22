@@ -18,6 +18,7 @@ class CategoryAdmin(admin.ModelAdmin):
 class ProductAdmin(admin.ModelAdmin):
     list_display = (
         "name",
+        "brand",
         "category",
         "price",
         "size",
@@ -28,6 +29,6 @@ class ProductAdmin(admin.ModelAdmin):
         "created_at",
     )
     list_filter = ("availability_status", "condition", "category", "is_featured", "size")
-    search_fields = ("name", "description", "color", "size")
+    search_fields = ("name", "brand", "description", "color", "size")
     prepopulated_fields = {"slug": ("name",)}
     inlines = [ProductImageInline]

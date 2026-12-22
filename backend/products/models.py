@@ -52,14 +52,15 @@ class Product(models.Model):
 
     name = models.CharField(max_length=200)
     slug = models.SlugField(max_length=230, unique=True, blank=True)
-    description = models.TextField()
+    brand = models.CharField(max_length=120, blank=True, default="")
+    description = models.TextField(blank=True, default="")
     category = models.ForeignKey(Category, related_name="products", on_delete=models.PROTECT)
     price = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         validators=[MinValueValidator(Decimal("1.00"))],
     )
-    size = models.CharField(max_length=40, db_index=True)
+    size = models.CharField(max_length=40, blank=True, default="", db_index=True)
     color = models.CharField(max_length=60, blank=True)
     condition = models.CharField(
         max_length=20,
@@ -105,7 +106,9 @@ class Product(models.Model):
         return self.availability_status == self.STATUS_AVAILABLE and self.stock_quantity > 0
 
     def __str__(self) -> str:
-        return f"{self.name} ({self.size}) - ETB {self.price}"
+        if self.size:
+            return f"{self.name} ({self.size}) - ETB {self.price}"
+        return f"{self.name} - ETB {self.price}"
 
 
 class ProductImage(models.Model):

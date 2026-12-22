@@ -32,7 +32,7 @@ class ProductListView(generics.ListAPIView):
     permission_classes = [permissions.AllowAny]
     serializer_class = ProductListSerializer
     filterset_class = ProductFilter
-    search_fields = ["name", "description", "color", "size", "category__name"]
+    search_fields = ["name", "brand", "description", "color", "size", "category__name"]
     ordering_fields = ["created_at", "price"]
     ordering = ["-created_at"]
 
@@ -58,7 +58,7 @@ class AdminProductViewSet(viewsets.ModelViewSet):
     permission_classes = [IsAdminUserOrTelegramBot]
     queryset = Product.objects.select_related("category").prefetch_related("images").all()
     filterset_class = ProductFilter
-    search_fields = ["name", "description", "size", "color"]
+    search_fields = ["name", "brand", "description", "size", "color"]
     ordering = ["-created_at"]
 
     def get_serializer_class(self):
