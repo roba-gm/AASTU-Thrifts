@@ -4,6 +4,13 @@ import { formatETB } from '../utils/format';
 export default function ProductCard({ product }) {
   const imageUrl = product.primary_image?.image_url;
   const isAvailable = product.availability_status === 'available' && product.stock_quantity > 0;
+  const metaText = [
+    product.brand || null,
+    product.size ? `Size ${product.size}` : null,
+    !product.brand ? product.condition_display : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   return (
     <Link
@@ -23,9 +30,11 @@ export default function ProductCard({ product }) {
             <span className="font-display text-sm font-semibold text-navy sm:text-lg">
               {product.category?.name}
             </span>
-            <span className="mt-1 text-[10px] uppercase tracking-wider text-terracotta sm:text-xs">
-              Size {product.size}
-            </span>
+            {(product.size || product.brand) && (
+              <span className="mt-1 text-[10px] uppercase tracking-wider text-terracotta sm:text-xs">
+                {product.size ? `Size ${product.size}` : product.brand}
+              </span>
+            )}
           </div>
         )}
 
@@ -53,9 +62,7 @@ export default function ProductCard({ product }) {
         </div>
 
         <div className="mt-2 flex flex-col gap-0.5 border-t border-lightgray pt-2 text-[11px] text-gray-600 sm:mt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-2 sm:pt-3 sm:text-xs">
-          <span className="truncate">
-            Size {product.size} · {product.condition_display}
-          </span>
+          <span className="truncate">{metaText}</span>
           <span className="whitespace-nowrap text-xs font-bold text-navy sm:text-sm">
             {formatETB(product.price)}
           </span>

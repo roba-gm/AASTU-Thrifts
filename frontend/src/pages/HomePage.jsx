@@ -1,15 +1,23 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { ArrowRight, CheckCircle2, ShieldCheck, Truck } from 'lucide-react';
 import api from '../api/client';
 import ProductCard from '../components/ProductCard';
 import SEO from '../components/SEO';
 
 export default function HomePage() {
+  const { hash } = useLocation();
   const [featured, setFeatured] = useState([]);
   const [newArrivals, setNewArrivals] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    if (hash === '#categories') {
+      const el = document.getElementById('categories');
+      if (el) el.scrollIntoView({ behavior: 'smooth' });
+    }
+  }, [hash, categories.length]);
 
   useEffect(() => {
     let active = true;
@@ -116,7 +124,7 @@ export default function HomePage() {
 
       {/* Categories */}
       {categories.length > 0 && (
-        <section className="mx-auto max-w-7xl px-4 pt-14 sm:px-6 lg:px-8">
+        <section id="categories" className="mx-auto max-w-7xl px-4 pt-14 sm:px-6 lg:px-8">
           <div className="flex items-end justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-widest text-terracotta">
@@ -130,7 +138,7 @@ export default function HomePage() {
               View All
             </Link>
           </div>
-          <div className="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+          <div className="mt-6 grid grid-cols-2 gap-3 sm:grid-cols-3 sm:gap-4 lg:grid-cols-6">
             {categories.map((cat) => (
               <Link
                 key={cat.id}

@@ -100,6 +100,7 @@ export default function ProductDetailPage() {
         description: product.description,
         image: activeImg?.image_url ? [activeImg.image_url] : undefined,
         category: product.category?.name,
+        brand: product.brand ? { '@type': 'Brand', name: product.brand } : undefined,
         color: product.color || undefined,
       },
     ],
@@ -185,17 +186,27 @@ export default function ProductDetailPage() {
             </p>
 
             <dl className="mt-6 grid grid-cols-2 gap-4 rounded-lg border border-lightgray bg-cream p-4 text-sm">
-              <div>
-                <dt className="text-xs uppercase tracking-wider text-gray-500">Size</dt>
-                <dd className="mt-0.5 font-semibold text-navy">{product.size}</dd>
-              </div>
+              {product.brand && (
+                <div>
+                  <dt className="text-xs uppercase tracking-wider text-gray-500">Brand</dt>
+                  <dd className="mt-0.5 font-semibold text-navy">{product.brand}</dd>
+                </div>
+              )}
+              {product.size && (
+                <div>
+                  <dt className="text-xs uppercase tracking-wider text-gray-500">Size</dt>
+                  <dd className="mt-0.5 font-semibold text-navy">{product.size}</dd>
+                </div>
+              )}
+              {product.color && (
+                <div>
+                  <dt className="text-xs uppercase tracking-wider text-gray-500">Color</dt>
+                  <dd className="mt-0.5 font-semibold text-navy">{product.color}</dd>
+                </div>
+              )}
               <div>
                 <dt className="text-xs uppercase tracking-wider text-gray-500">Condition</dt>
                 <dd className="mt-0.5 font-semibold text-navy">{product.condition_display}</dd>
-              </div>
-              <div>
-                <dt className="text-xs uppercase tracking-wider text-gray-500">Color</dt>
-                <dd className="mt-0.5 font-semibold text-navy">{product.color || 'As pictured'}</dd>
               </div>
               <div>
                 <dt className="text-xs uppercase tracking-wider text-gray-500">Delivery</dt>

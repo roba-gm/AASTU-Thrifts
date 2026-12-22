@@ -61,8 +61,8 @@ export default function CartPage() {
                           className="h-full w-full object-cover"
                         />
                       ) : (
-                        <div className="flex h-full w-full items-center justify-center text-xs font-semibold text-navy">
-                          {item.product.size}
+                        <div className="flex h-full w-full items-center justify-center px-1 text-center text-xs font-semibold text-navy">
+                          {item.product.size || item.product.brand || item.product.category?.name}
                         </div>
                       )}
                     </div>
@@ -74,7 +74,13 @@ export default function CartPage() {
                         {item.product.name}
                       </Link>
                       <p className="mt-1 text-xs text-gray-600">
-                        Size {item.product.size} · {item.product.condition_display} · Qty {item.quantity}
+                        {[
+                          item.product.size ? `Size ${item.product.size}` : null,
+                          item.product.condition_display,
+                          `Qty ${item.quantity}`,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
                       </p>
                       <p className="mt-1 text-sm font-bold text-navy">{formatETB(item.line_total)}</p>
                     </div>

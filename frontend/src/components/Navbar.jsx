@@ -43,9 +43,9 @@ export default function Navbar() {
           <NavLink to="/shop" className={navLinkClass}>
             Shop
           </NavLink>
-          <NavLink to="/shop?category=outerwear" className="text-sm font-medium text-navy transition hover:text-terracotta">
+          <Link to="/#categories" className="text-sm font-medium text-navy transition hover:text-terracotta">
             Categories
-          </NavLink>
+          </Link>
           <NavLink to="/about" className={navLinkClass}>
             About
           </NavLink>
