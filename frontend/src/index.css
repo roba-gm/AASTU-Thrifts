@@ -1,0 +1,32 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    color: #17191C;
+    background-color: #FAFAF8;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Playfair Display', Georgia, serif;
+  }
+}
+
+.btn-primary {
+  @apply inline-flex items-center justify-center rounded-md bg-navy px-5 py-2.5 text-sm font-medium text-offwhite transition hover:bg-navy-light focus:outline-none focus:ring-2 focus:ring-terracotta focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.btn-accent {
+  @apply inline-flex items-center justify-center rounded-md bg-terracotta px-5 py-2.5 text-sm font-medium text-offwhite transition hover:bg-terracotta-hover focus:outline-none focus:ring-2 focus:ring-navy focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.btn-outline {
+  @apply inline-flex items-center justify-center rounded-md border border-navy px-5 py-2.5 text-sm font-medium text-navy transition hover:bg-navy hover:text-offwhite focus:outline-none focus:ring-2 focus:ring-navy focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50;
+}
+
+.input-field {
+  @apply w-full rounded-md border border-lightgray bg-white px-3.5 py-2.5 text-sm text-charcoal placeholder-gray-400 transition focus:border-navy focus:outline-none focus:ring-1 focus:ring-navy;
+}
