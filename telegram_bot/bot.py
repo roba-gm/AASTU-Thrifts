@@ -1,6 +1,7 @@
 import io
 import logging
 import os
+from decimal import Decimal, InvalidOperation
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -32,16 +33,60 @@ ADMIN_IDS = {
 api = DjangoAPIClient()
 
 (
-    ADD_NAME,
     ADD_CATEGORY,
-    ADD_PRICE,
+    ADD_BRAND,
     ADD_SIZE,
     ADD_COLOR,
-    ADD_CONDITION,
-    ADD_MEASUREMENTS,
+    ADD_PRICE,
     ADD_DESCRIPTION,
     ADD_PHOTO,
-) = range(9)
+) = range(7)
+
+# Category workflow definitions matching store item properties:
+# - Hoodies: size, color, price, description
+# - Trousers/Shorts: size, color, price, description
+# - T-Shirts: size, color, price, description
+# - Bags/Backpacks: color, size (optional), price, description
+# - Shoes: brand(name), color, size, price (+ optional description)
+# - Others: description, price
+CATEGORY_CONFIG = {
+    "hoodie": {
+        "button": "Hoodie",
+        "category_name": "Hoodies",
+        "singular": "Hoodie",
+        "steps": [ADD_SIZE, ADD_COLOR, ADD_PRICE, ADD_DESCRIPTION, ADD_PHOTO],
+    },
+    "trouser": {
+        "button": "Trouser",
+        "category_name": "Trousers & Shorts",
+        "singular": "Trouser / Short",
+        "steps": [ADD_SIZE, ADD_COLOR, ADD_PRICE, ADD_DESCRIPTION, ADD_PHOTO],
+    },
+    "tshirt": {
+        "button": "T-Shirt",
+        "category_name": "T-Shirts",
+        "singular": "T-Shirt",
+        "steps": [ADD_SIZE, ADD_COLOR, ADD_PRICE, ADD_DESCRIPTION, ADD_PHOTO],
+    },
+    "shoe": {
+        "button": "Shoe",
+        "category_name": "Shoes",
+        "singular": "Shoe",
+        "steps": [ADD_BRAND, ADD_COLOR, ADD_SIZE, ADD_PRICE, ADD_DESCRIPTION, ADD_PHOTO],
+    },
+    "bags": {
+        "button": "Bags",
+        "category_name": "Bags & Backpacks",
+        "singular": "Bag / Backpack",
+        "steps": [ADD_COLOR, ADD_SIZE, ADD_PRICE, ADD_DESCRIPTION, ADD_PHOTO],
+    },
+    "others": {
+        "button": "Others",
+        "category_name": "Others",
+        "singular": "Item",
+        "steps": [ADD_DESCRIPTION, ADD_PRICE, ADD_PHOTO],
+    },
+}
 
 
 def _is_authorized(update: Update) -> bool:
@@ -68,8 +113,31 @@ def _main_menu_keyboard() -> InlineKeyboardMarkup:
                 InlineKeyboardButton("Available Products", callback_data="menu:products"),
             ],
             [
+                InlineKeyboardButton("Add Product", callback_data="menu:addproduct"),
                 InlineKeyboardButton("Sales Report", callback_data="sales_period:daily"),
+            ],
+            [
                 InlineKeyboardButton("Help", callback_data="menu:help"),
+            ],
+        ]
+    )
+
+
+def _category_selection_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Hoodie", callback_data="addcat:hoodie"),
+                InlineKeyboardButton("Trouser", callback_data="addcat:trouser"),
+                InlineKeyboardButton("T-Shirt", callback_data="addcat:tshirt"),
+            ],
+            [
+                InlineKeyboardButton("Shoe", callback_data="addcat:shoe"),
+                InlineKeyboardButton("Bags", callback_data="addcat:bags"),
+                InlineKeyboardButton("Others", callback_data="addcat:others"),
+            ],
+            [
+                InlineKeyboardButton("Cancel", callback_data="addcat:cancel"),
             ],
         ]
     )
@@ -219,10 +287,18 @@ async def _send_products_list(target, admin_id: int) -> None:
         return
 
     for p in products[:10]:
+        parts = [f"Price: ETB {p['price']}"]
+        if p.get("brand"):
+            parts.append(f"Brand: {p['brand']}")
+        if p.get("size"):
+            parts.append(f"Size: {p['size']}")
+        if p.get("color"):
+            parts.append(f"Color: {p['color']}")
+        category_name = (p.get("category") or {}).get("name", "")
         text = (
-            f"{p['name']}\n"
-            f"Price: ETB {p['price']} | Size: {p['size']} | Condition: {p['condition_display']}\n"
-            f"Status: {p['availability_display']} (Stock: {p['stock_quantity']})"
+            f"{p['name']}" + (f" [{category_name}]" if category_name else "") + "\n"
+            + " | ".join(parts) + "\n"
+            + f"Status: {p['availability_display']} (Stock: {p['stock_quantity']})"
         )
         kb = InlineKeyboardMarkup(
             [
@@ -398,82 +474,186 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await query.message.reply_text(f"Action failed: {exc}")
 
 
-# /addproduct ConversationHandler
+# /addproduct ConversationHandler with category buttons and per-category property prompts
+def _prompt_for_state(state: int, cat_key: str) -> str:
+    if state == ADD_BRAND:
+        return "Enter shoe brand / name (e.g. Nike Air Force 1):"
+    if state == ADD_SIZE:
+        if cat_key == "shoe":
+            return "Enter shoe size (e.g. 41, 42, 43):"
+        if cat_key == "bags":
+            return "Enter bag size or capacity (e.g. Medium, 20L, or /skip for One Size):"
+        if cat_key == "trouser":
+            return "Enter size (e.g. 30, 32, M, L):"
+        return "Enter size (e.g. S, M, L, XL):"
+    if state == ADD_COLOR:
+        return "Enter color (e.g. Deep Navy, Black, White):"
+    if state == ADD_PRICE:
+        return "Enter price in ETB (numbers only, e.g. 950):"
+    if state == ADD_DESCRIPTION:
+        if cat_key == "shoe":
+            return "Enter description (or /skip):"
+        return "Enter item description:"
+    if state == ADD_PHOTO:
+        return "Send a product photo now, or type /skip to create without a photo:"
+    return "Enter value:"
+
+
+async def _advance_step(target, context: ContextTypes.DEFAULT_TYPE, current_state: int) -> int:
+    cat_key = context.user_data.get("add_cat_key", "hoodie")
+    steps = CATEGORY_CONFIG[cat_key]["steps"]
+    idx = steps.index(current_state) if current_state in steps else -1
+    next_state = steps[idx + 1] if idx + 1 < len(steps) else ADD_PHOTO
+    await target.reply_text(_prompt_for_state(next_state, cat_key))
+    return next_state
+
+
+def _derive_product_name(payload: dict, cat_key: str) -> str:
+    brand = (payload.get("brand") or "").strip()
+    if brand:
+        return brand[:200]
+    desc = (payload.get("description") or "").strip()
+    color = (payload.get("color") or "").strip()
+    singular = CATEGORY_CONFIG[cat_key]["singular"]
+    if cat_key == "others" and desc:
+        first_line = desc.splitlines()[0].strip()
+        return (first_line[:57] + "...") if len(first_line) > 60 else first_line
+    if color:
+        return f"{color} {singular}"[:200]
+    return singular
+
+
 async def add_product_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     if not _is_authorized(update):
         await _reject_unauthorized(update)
         return ConversationHandler.END
     context.user_data["new_product"] = {}
-    await update.message.reply_text("Enter the product name (or /cancel to abort):")
-    return ADD_NAME
+    context.user_data.pop("add_cat_key", None)
 
+    target = update.message
+    if update.callback_query:
+        await update.callback_query.answer()
+        target = update.callback_query.message
 
-async def add_product_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["new_product"]["name"] = update.message.text.strip()
-    await update.message.reply_text("Enter the category name (e.g. Outerwear, Shirts & Tops, Trousers & Denim):")
+    await target.reply_text(
+        "Select the item category (or /cancel to abort):",
+        reply_markup=_category_selection_keyboard(),
+    )
     return ADD_CATEGORY
 
 
-async def add_product_category(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["new_product"]["category_name"] = update.message.text.strip()
-    await update.message.reply_text("Enter price in ETB (numbers only, e.g. 950):")
-    return ADD_PRICE
+async def add_product_category_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+
+    query = update.callback_query
+    await query.answer()
+    data = query.data or ""
+    if data == "addcat:cancel":
+        context.user_data.pop("new_product", None)
+        context.user_data.pop("add_cat_key", None)
+        await query.message.reply_text("Product creation cancelled.")
+        return ConversationHandler.END
+
+    cat_key = data.split(":", 1)[1]
+    cfg = CATEGORY_CONFIG.get(cat_key)
+    if not cfg:
+        await query.message.reply_text("Unknown category. Please choose one of the buttons above.")
+        return ADD_CATEGORY
+
+    context.user_data["add_cat_key"] = cat_key
+    context.user_data["new_product"] = {"category_name": cfg["category_name"]}
+    first_state = cfg["steps"][0]
+    await query.message.reply_text(
+        f"Category selected: {cfg['category_name']}\n{_prompt_for_state(first_state, cat_key)}"
+    )
+    return first_state
 
 
-async def add_product_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["new_product"]["price"] = update.message.text.strip()
-    await update.message.reply_text("Enter size (e.g. M, L, XL, 32):")
-    return ADD_SIZE
+async def add_product_brand(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    brand = update.message.text.strip()
+    if not brand:
+        await update.message.reply_text("Please enter the shoe brand / name:")
+        return ADD_BRAND
+    context.user_data["new_product"]["brand"] = brand
+    context.user_data["new_product"]["name"] = brand
+    return await _advance_step(update.message, context, ADD_BRAND)
 
 
 async def add_product_size(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["new_product"]["size"] = update.message.text.strip()
-    await update.message.reply_text("Enter color (e.g. Deep Navy, Washed Indigo):")
-    return ADD_COLOR
+    return await _advance_step(update.message, context, ADD_SIZE)
+
+
+async def add_product_skip_size(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    context.user_data["new_product"]["size"] = "One Size"
+    return await _advance_step(update.message, context, ADD_SIZE)
 
 
 async def add_product_color(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["new_product"]["color"] = update.message.text.strip()
-    await update.message.reply_text("Enter condition (like_new, excellent, good, vintage_wear):")
-    return ADD_CONDITION
+    return await _advance_step(update.message, context, ADD_COLOR)
 
 
-async def add_product_condition(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    val = update.message.text.strip().lower()
-    if val not in ("like_new", "excellent", "good", "vintage_wear"):
-        val = "excellent"
-    context.user_data["new_product"]["condition"] = val
-    await update.message.reply_text("Enter measurements (e.g. Chest 56cm, Length 68cm):")
-    return ADD_MEASUREMENTS
+async def add_product_price(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    raw = update.message.text.strip().replace(",", "")
+    try:
+        val = Decimal(raw)
+        if val <= 0:
+            raise InvalidOperation()
+    except (InvalidOperation, ValueError):
+        await update.message.reply_text("Invalid price. Enter a positive number in ETB (e.g. 950):")
+        return ADD_PRICE
 
-
-async def add_product_measurements(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
-    context.user_data["new_product"]["measurements"] = update.message.text.strip()
-    await update.message.reply_text("Enter product description:")
-    return ADD_DESCRIPTION
+    context.user_data["new_product"]["price"] = str(val)
+    return await _advance_step(update.message, context, ADD_PRICE)
 
 
 async def add_product_description(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data["new_product"]["description"] = update.message.text.strip()
-    await update.message.reply_text("Send a product photo now, or type /skip to create without a photo:")
-    return ADD_PHOTO
+    return await _advance_step(update.message, context, ADD_DESCRIPTION)
+
+
+async def add_product_skip_description(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    payload = context.user_data.get("new_product", {})
+    brand = payload.get("brand") or ""
+    color = payload.get("color") or ""
+    size = payload.get("size") or ""
+    details = ", ".join(part for part in (color, f"Size {size}" if size else "") if part)
+    payload["description"] = f"{brand} ({details})" if brand and details else brand
+    return await _advance_step(update.message, context, ADD_DESCRIPTION)
 
 
 async def _finalize_product_creation(update: Update, context: ContextTypes.DEFAULT_TYPE, photo_bytes: bytes | None) -> int:
     admin_id = update.effective_user.id
-    payload = context.user_data.get("new_product", {})
+    cat_key = context.user_data.get("add_cat_key", "hoodie")
+    payload = dict(context.user_data.get("new_product", {}))
+    payload.setdefault("size", "")
+    payload.setdefault("color", "")
+    payload.setdefault("brand", "")
+    payload.setdefault("description", "")
+    if not (payload.get("name") or "").strip():
+        payload["name"] = _derive_product_name(payload, cat_key)
     payload["stock_quantity"] = 1
     payload["availability_status"] = "available"
+
     try:
         created = api.post("/admin/products/", admin_id, json=payload)
         if photo_bytes:
             api.upload_product_image(created["id"], admin_id, photo_bytes)
+        summary_parts = [f"ETB {created['price']}"]
+        if created.get("size"):
+            summary_parts.append(f"Size {created['size']}")
+        if created.get("color"):
+            summary_parts.append(created["color"])
         await update.message.reply_text(
-            f"Product created: {created['name']} (ETB {created['price']}, Size {created['size']})."
+            f"Product created in {payload['category_name']}: {created['name']} ({', '.join(summary_parts)})."
         )
     except Exception as exc:
         await update.message.reply_text(f"Failed to create product: {exc}")
     context.user_data.pop("new_product", None)
+    context.user_data.pop("add_cat_key", None)
     return ConversationHandler.END
 
 
@@ -491,6 +671,7 @@ async def add_product_skip_photo(update: Update, context: ContextTypes.DEFAULT_T
 
 async def add_product_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data.pop("new_product", None)
+    context.user_data.pop("add_cat_key", None)
     await update.message.reply_text("Product creation cancelled.")
     return ConversationHandler.END
 
@@ -502,22 +683,30 @@ def build_application() -> Application:
     app = Application.builder().token(BOT_TOKEN).build()
 
     add_product_conv = ConversationHandler(
-        entry_points=[CommandHandler("addproduct", add_product_start)],
+        entry_points=[
+            CommandHandler("addproduct", add_product_start),
+            CallbackQueryHandler(add_product_start, pattern="^menu:addproduct$"),
+        ],
         states={
-            ADD_NAME: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_name)],
-            ADD_CATEGORY: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_category)],
-            ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_price)],
-            ADD_SIZE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_size)],
+            ADD_CATEGORY: [CallbackQueryHandler(add_product_category_button, pattern="^addcat:")],
+            ADD_BRAND: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_brand)],
+            ADD_SIZE: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_size),
+                CommandHandler("skip", add_product_skip_size),
+            ],
             ADD_COLOR: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_color)],
-            ADD_CONDITION: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_condition)],
-            ADD_MEASUREMENTS: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_measurements)],
-            ADD_DESCRIPTION: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_description)],
+            ADD_PRICE: [MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_price)],
+            ADD_DESCRIPTION: [
+                MessageHandler(filters.TEXT & ~filters.COMMAND, add_product_description),
+                CommandHandler("skip", add_product_skip_description),
+            ],
             ADD_PHOTO: [
                 MessageHandler(filters.PHOTO, add_product_photo),
                 CommandHandler("skip", add_product_skip_photo),
             ],
         },
         fallbacks=[CommandHandler("cancel", add_product_cancel)],
+        allow_reentry=True,
     )
 
     app.add_handler(CommandHandler("start", cmd_start))
