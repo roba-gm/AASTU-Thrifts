@@ -186,3 +186,61 @@ class AastuThriftsAPITests(TestCase):
 
         self.product.refresh_from_db()
         self.assertEqual(self.product.availability_status, Product.STATUS_SOLD)
+
+    def test_telegram_admin_create_category_specific_products(self):
+        self.client.credentials(
+            HTTP_X_TELEGRAM_BOT_SECRET="test-bot-secret",
+            HTTP_X_TELEGRAM_ADMIN_ID="999001",
+        )
+
+        # Shoes: brand(name), color, size, price
+        shoe_resp = self.client.post(
+            "/api/admin/products/",
+            {
+                "category_name": "Shoes",
+                "brand": "Nike Air Force 1",
+                "color": "White",
+                "size": "42",
+                "price": "2400.00",
+                "description": "",
+            },
+            format="json",
+        )
+        self.assertEqual(shoe_resp.status_code, 201)
+        shoe_obj = Product.objects.get(pk=shoe_resp.data["id"])
+        self.assertEqual(shoe_obj.name, "Nike Air Force 1")
+        self.assertEqual(shoe_obj.brand, "Nike Air Force 1")
+        self.assertEqual(shoe_obj.size, "42")
+
+        # Others: just description and price
+        others_resp = self.client.post(
+            "/api/admin/products/",
+            {
+                "category_name": "Others",
+                "description": "Vintage braided leather belt in great shape",
+                "price": "380.00",
+            },
+            format="json",
+        )
+        self.assertEqual(others_resp.status_code, 201)
+        others_obj = Product.objects.get(pk=others_resp.data["id"])
+        self.assertEqual(others_obj.name, "Vintage braided leather belt in great shape")
+        self.assertEqual(others_obj.size, "")
+
+        # Hoodies: size, color, price, description
+        hoodie_resp = self.client.post(
+            "/api/admin/products/",
+            {
+                "category_name": "Hoodies",
+                "size": "L",
+                "color": "Charcoal",
+                "price": "950.00",
+                "description": "Heavyweight fleece hoodie",
+            },
+            format="json",
+        )
+        self.assertEqual(hoodie_resp.status_code, 201)
+        hoodie_obj = Product.objects.get(pk=hoodie_resp.data["id"])
+        self.assertEqual(hoodie_obj.name, "Heavyweight fleece hoodie")
+        self.assertEqual(hoodie_obj.size, "L")
+        self.assertEqual(hoodie_obj.color, "Charcoal")
