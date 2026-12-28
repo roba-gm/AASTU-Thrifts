@@ -1,7 +1,9 @@
 import io
 import logging
 import os
+import threading
 from decimal import Decimal, InvalidOperation
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dotenv import load_dotenv
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -1279,6 +1281,30 @@ def build_application() -> Application:
     return app
 
 
+def _start_health_server_if_port_set() -> None:
+    """Bind an HTTP health endpoint when hosted on platforms that require $PORT (e.g., Render/Koyeb)."""
+    port_raw = os.getenv("PORT", "").strip()
+    if not port_raw or not port_raw.isdigit():
+        return
+    port = int(port_raw)
+
+    class _HealthHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; charset=utf-8")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, format, *args):
+            return
+
+    server = ThreadingHTTPServer(("0.0.0.0", port), _HealthHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    logger.info("Bot health server listening on 0.0.0.0:%s", port)
+
+
 if __name__ == "__main__":
+    _start_health_server_if_port_set()
     application = build_application()
     application.run_polling(allowed_updates=Update.ALL_TYPES)
