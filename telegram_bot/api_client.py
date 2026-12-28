@@ -16,6 +16,30 @@ class DjangoAPIClient:
             "X-Telegram-Admin-Id": str(admin_id),
         }
 
+    def _raise_for_status(self, resp: requests.Response) -> None:
+        if resp.ok:
+            return
+        detail = None
+        try:
+            body = resp.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            if "detail" in body:
+                detail = str(body["detail"])
+            else:
+                parts = []
+                for key, val in body.items():
+                    if isinstance(val, list):
+                        parts.append(f"{key}: {', '.join(str(v) for v in val)}")
+                    else:
+                        parts.append(f"{key}: {val}")
+                if parts:
+                    detail = "; ".join(parts)
+        if detail:
+            raise RuntimeError(detail)
+        resp.raise_for_status()
+
     def get(self, path: str, admin_id: int, params: dict | None = None):
         resp = requests.get(
             f"{self.base_url}{path}",
@@ -23,7 +47,7 @@ class DjangoAPIClient:
             params=params,
             timeout=self.timeout,
         )
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         return resp.json()
 
     def get_bytes(self, path: str, admin_id: int) -> bytes:
@@ -32,7 +56,7 @@ class DjangoAPIClient:
             headers=self._headers(admin_id),
             timeout=self.timeout,
         )
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         return resp.content
 
     def post(self, path: str, admin_id: int, json: dict | None = None):
@@ -42,7 +66,7 @@ class DjangoAPIClient:
             json=json or {},
             timeout=self.timeout,
         )
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         return resp.json()
 
     def patch(self, path: str, admin_id: int, json: dict | None = None):
@@ -52,8 +76,16 @@ class DjangoAPIClient:
             json=json or {},
             timeout=self.timeout,
         )
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         return resp.json()
+
+    def delete(self, path: str, admin_id: int) -> None:
+        resp = requests.delete(
+            f"{self.base_url}{path}",
+            headers=self._headers(admin_id),
+            timeout=self.timeout,
+        )
+        self._raise_for_status(resp)
 
     def upload_product_image(self, product_id: int, admin_id: int, image_bytes: bytes, filename: str = "product.jpg"):
         resp = requests.post(
@@ -63,5 +95,5 @@ class DjangoAPIClient:
             data={"is_primary": "true"},
             timeout=20,
         )
-        resp.raise_for_status()
+        self._raise_for_status(resp)
         return resp.json()
