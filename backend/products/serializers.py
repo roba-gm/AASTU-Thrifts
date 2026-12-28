@@ -89,6 +89,8 @@ class ProductWriteSerializer(serializers.ModelSerializer):
     )
     category_name = serializers.CharField(write_only=True, required=False)
     name = serializers.CharField(max_length=200, required=False, allow_blank=True)
+    condition_display = serializers.CharField(source="get_condition_display", read_only=True)
+    availability_display = serializers.CharField(source="get_availability_status_display", read_only=True)
 
     class Meta:
         model = Product
@@ -105,12 +107,14 @@ class ProductWriteSerializer(serializers.ModelSerializer):
             "size",
             "color",
             "condition",
+            "condition_display",
             "measurements",
             "stock_quantity",
             "availability_status",
+            "availability_display",
             "is_featured",
         )
-        read_only_fields = ("id", "slug", "category")
+        read_only_fields = ("id", "slug", "category", "condition_display", "availability_display")
 
     def validate(self, attrs):
         category_name = attrs.pop("category_name", None)
