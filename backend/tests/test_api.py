@@ -244,3 +244,73 @@ class AastuThriftsAPITests(TestCase):
         self.assertEqual(hoodie_obj.name, "Heavyweight fleece hoodie")
         self.assertEqual(hoodie_obj.size, "L")
         self.assertEqual(hoodie_obj.color, "Charcoal")
+
+    def test_telegram_admin_edit_and_delete_product(self):
+        # Unauthorized Telegram ID cannot edit or delete
+        self.client.credentials(
+            HTTP_X_TELEGRAM_BOT_SECRET="test-bot-secret",
+            HTTP_X_TELEGRAM_ADMIN_ID="111111",
+        )
+        self.assertEqual(
+            self.client.patch(f"/api/admin/products/{self.product.id}/", {"price": "999.00"}, format="json").status_code,
+            403,
+        )
+        self.assertEqual(self.client.delete(f"/api/admin/products/{self.product.id}/").status_code, 403)
+
+        # Authorized Telegram admin edits product fields
+        self.client.credentials(
+            HTTP_X_TELEGRAM_BOT_SECRET="test-bot-secret",
+            HTTP_X_TELEGRAM_ADMIN_ID="999001",
+        )
+        patch_resp = self.client.patch(
+            f"/api/admin/products/{self.product.id}/",
+            {
+                "name": "90s Washed Denim Jacket",
+                "price": "1350.00",
+                "size": "XL",
+                "color": "Washed Blue",
+                "condition": Product.CONDITION_LIKE_NEW,
+                "category_name": "Hoodies",
+            },
+            format="json",
+        )
+        self.assertEqual(patch_resp.status_code, 200)
+        self.assertEqual(patch_resp.data["availability_display"], "Available")
+        self.assertEqual(patch_resp.data["condition_display"], "Like New")
+
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.name, "90s Washed Denim Jacket")
+        self.assertEqual(self.product.price, Decimal("1350.00"))
+        self.assertEqual(self.product.size, "XL")
+        self.assertEqual(self.product.category.name, "Hoodies")
+
+        # Deleting a standalone product succeeds
+        del_resp = self.client.delete(f"/api/admin/products/{self.product.id}/")
+        self.assertEqual(del_resp.status_code, 204)
+        self.assertFalse(Product.objects.filter(pk=self.product.id).exists())
+
+    def test_telegram_admin_delete_ordered_product_returns_clean_error(self):
+        token, _ = self._register_customer("+251944556677", "Mekdes Alemu")
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        self.client.post("/api/cart/items/", {"product_id": self.product.id, "quantity": 1}, format="json")
+        order_resp = self.client.post(
+            "/api/orders/",
+            {
+                "customer_name": "Mekdes Alemu",
+                "customer_phone": "+251944556677",
+                "campus_location": "Block 5",
+                "fulfillment_method": Order.FULFILLMENT_PICKUP,
+                "payment_method": Order.PAYMENT_TELEBIRR,
+            },
+            format="json",
+        )
+        self.assertEqual(order_resp.status_code, 201)
+
+        self.client.credentials(
+            HTTP_X_TELEGRAM_BOT_SECRET="test-bot-secret",
+            HTTP_X_TELEGRAM_ADMIN_ID="999001",
+        )
+        del_resp = self.client.delete(f"/api/admin/products/{self.product.id}/")
+        self.assertEqual(del_resp.status_code, 400)
+        self.assertIn("existing orders", del_resp.data["detail"])
+        self.assertTrue(Product.objects.filter(pk=self.product.id).exists())
