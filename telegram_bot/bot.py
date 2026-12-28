@@ -42,6 +42,38 @@ api = DjangoAPIClient()
     ADD_PHOTO,
 ) = range(7)
 
+(
+    EDIT_MENU,
+    EDIT_TEXT_VALUE,
+    EDIT_CATEGORY,
+    EDIT_CONDITION,
+    EDIT_STATUS,
+    EDIT_PHOTO,
+) = range(10, 16)
+
+CONDITION_OPTIONS = [
+    ("Like New", "like_new"),
+    ("Excellent", "excellent"),
+    ("Good", "good"),
+    ("Vintage Wear", "vintage_wear"),
+]
+
+STATUS_OPTIONS = [
+    ("Available", "available"),
+    ("Reserved", "reserved"),
+    ("Sold", "sold"),
+]
+
+EDIT_FIELD_PROMPTS = {
+    "name": "Enter the new product name:",
+    "brand": "Enter the new brand (or /clear to empty):",
+    "price": "Enter the new price in ETB (e.g. 950):",
+    "size": "Enter the new size (or /clear to empty):",
+    "color": "Enter the new color (or /clear to empty):",
+    "description": "Enter the new description (or /clear to empty):",
+    "stock": "Enter the new stock quantity (non-negative whole number, e.g. 1):",
+}
+
 # Category workflow definitions matching store item properties:
 # - Hoodies: size, color, price, description
 # - Trousers/Shorts: size, color, price, description
@@ -110,7 +142,7 @@ def _main_menu_keyboard() -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton("Payment Submissions", callback_data="menu:payments"),
-                InlineKeyboardButton("Available Products", callback_data="menu:products"),
+                InlineKeyboardButton("Manage Products", callback_data="menu:products"),
             ],
             [
                 InlineKeyboardButton("Add Product", callback_data="menu:addproduct"),
@@ -204,8 +236,9 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         "/orders - View recent orders\n"
         "/pending - View pending orders\n"
         "/payments - View payment submissions\n"
-        "/products - View available products\n"
+        "/products - View, edit, or delete products\n"
         "/addproduct - Start product creation\n"
+        "/editproduct <id> - Edit a product by ID\n"
         "/sales - Display sales statistics\n"
         "/help - Show commands"
     )
@@ -279,43 +312,112 @@ async def cmd_payments(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     await _send_payments_list(update.message, update.effective_user.id)
 
 
-async def _send_products_list(target, admin_id: int) -> None:
-    data = api.get("/admin/products/", admin_id, params={"availability": "available", "page_size": 10})
+def _format_product_text(p: dict, include_full_description: bool = False) -> str:
+    parts = [f"Price: ETB {p['price']}"]
+    if p.get("brand"):
+        parts.append(f"Brand: {p['brand']}")
+    if p.get("size"):
+        parts.append(f"Size: {p['size']}")
+    if p.get("color"):
+        parts.append(f"Color: {p['color']}")
+    category_name = (p.get("category") or {}).get("name", "")
+    condition_display = p.get("condition_display") or p.get("condition") or ""
+    availability_display = p.get("availability_display") or p.get("availability_status") or ""
+    lines = [
+        f"#{p['id']} - {p['name']}" + (f" [{category_name}]" if category_name else ""),
+        " | ".join(parts),
+        f"Condition: {condition_display} | Status: {availability_display} (Stock: {p['stock_quantity']})",
+    ]
+    desc = (p.get("description") or "").strip()
+    if desc:
+        if not include_full_description and len(desc) > 120:
+            desc = desc[:117] + "..."
+        lines.append(f"Description: {desc}")
+    return "\n".join(lines)
+
+
+def _product_actions_keyboard(p: dict) -> InlineKeyboardMarkup:
+    pid = p["id"]
+    status_val = p.get("availability_status")
+    rows = [
+        [
+            InlineKeyboardButton("Edit", callback_data=f"product_edit_menu:{pid}"),
+            InlineKeyboardButton("Delete", callback_data=f"product_delete_confirm:{pid}"),
+        ]
+    ]
+    toggle_row = []
+    if status_val != "sold":
+        toggle_row.append(InlineKeyboardButton("Mark Sold", callback_data=f"product_toggle_status:{pid}:sold"))
+    if status_val != "available":
+        toggle_row.append(InlineKeyboardButton("Mark Available", callback_data=f"product_toggle_status:{pid}:available"))
+    if toggle_row:
+        rows.append(toggle_row)
+    return InlineKeyboardMarkup(rows)
+
+
+def _products_nav_keyboard(availability: str, page: int, has_prev: bool, has_next: bool) -> InlineKeyboardMarkup:
+    filter_row = [
+        InlineKeyboardButton(
+            f"{'* ' if availability == 'all' else ''}All",
+            callback_data="products_list:all:1",
+        ),
+        InlineKeyboardButton(
+            f"{'* ' if availability == 'available' else ''}Available",
+            callback_data="products_list:available:1",
+        ),
+        InlineKeyboardButton(
+            f"{'* ' if availability == 'sold' else ''}Sold",
+            callback_data="products_list:sold:1",
+        ),
+    ]
+    rows = [filter_row]
+    nav_row = []
+    if has_prev:
+        nav_row.append(InlineKeyboardButton("Previous", callback_data=f"products_list:{availability}:{page - 1}"))
+    if has_next:
+        nav_row.append(InlineKeyboardButton("Next", callback_data=f"products_list:{availability}:{page + 1}"))
+    if nav_row:
+        rows.append(nav_row)
+    return InlineKeyboardMarkup(rows)
+
+
+async def _send_products_list(
+    target,
+    admin_id: int,
+    availability: str = "all",
+    page: int = 1,
+) -> None:
+    params = {"page": page, "page_size": 8}
+    if availability in ("available", "sold", "reserved"):
+        params["availability"] = availability
+
+    data = api.get("/admin/products/", admin_id, params=params)
     products = data.get("results", [])
+    has_prev = bool(data.get("previous"))
+    has_next = bool(data.get("next"))
+    nav_kb = _products_nav_keyboard(availability, page, has_prev, has_next)
+
     if not products:
-        await target.reply_text("No available products in inventory.")
+        label = "products" if availability == "all" else f"{availability} products"
+        await target.reply_text(f"No {label} found.", reply_markup=nav_kb)
         return
 
-    for p in products[:10]:
-        parts = [f"Price: ETB {p['price']}"]
-        if p.get("brand"):
-            parts.append(f"Brand: {p['brand']}")
-        if p.get("size"):
-            parts.append(f"Size: {p['size']}")
-        if p.get("color"):
-            parts.append(f"Color: {p['color']}")
-        category_name = (p.get("category") or {}).get("name", "")
-        text = (
-            f"{p['name']}" + (f" [{category_name}]" if category_name else "") + "\n"
-            + " | ".join(parts) + "\n"
-            + f"Status: {p['availability_display']} (Stock: {p['stock_quantity']})"
-        )
-        kb = InlineKeyboardMarkup(
-            [
-                [
-                    InlineKeyboardButton("Mark Sold", callback_data=f"product_toggle_status:{p['id']}:sold"),
-                    InlineKeyboardButton("Mark Available", callback_data=f"product_toggle_status:{p['id']}:available"),
-                ]
-            ]
-        )
-        await target.reply_text(text, reply_markup=kb)
+    for p in products:
+        await target.reply_text(_format_product_text(p), reply_markup=_product_actions_keyboard(p))
+
+    total = data.get("count", len(products))
+    filter_label = availability.capitalize()
+    await target.reply_text(
+        f"Showing {filter_label} items (page {page}, {total} total). Use filters below or tap Edit/Delete on any item:",
+        reply_markup=nav_kb,
+    )
 
 
 async def cmd_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if not _is_authorized(update):
         await _reject_unauthorized(update)
         return
-    await _send_products_list(update.message, update.effective_user.id)
+    await _send_products_list(update.message, update.effective_user.id, availability="all", page=1)
 
 
 async def _send_sales_report(target, admin_id: int, period: str = "daily") -> None:
@@ -370,10 +472,14 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         elif data == "menu:payments":
             await _send_payments_list(query.message, admin_id)
         elif data == "menu:products":
-            await _send_products_list(query.message, admin_id)
+            await _send_products_list(query.message, admin_id, availability="all", page=1)
+        elif data.startswith("products_list:"):
+            _, availability, page_str = data.split(":", 2)
+            page = int(page_str) if page_str.isdigit() and int(page_str) > 0 else 1
+            await _send_products_list(query.message, admin_id, availability=availability, page=page)
         elif data == "menu:help":
             await query.message.reply_text(
-                "Commands: /start, /orders, /pending, /payments, /products, /addproduct, /sales, /help"
+                "Commands: /start, /orders, /pending, /payments, /products, /addproduct, /editproduct, /sales, /help"
             )
         elif data.startswith("sales_period:"):
             period = data.split(":", 1)[1]
@@ -466,9 +572,50 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             _, product_id, status_val = data.split(":", 2)
             payload = {"availability_status": status_val, "stock_quantity": 0 if status_val == "sold" else 1}
             updated = api.patch(f"/admin/products/{product_id}/", admin_id, json=payload)
+            refreshed = api.get(f"/admin/products/{product_id}/", admin_id)
+            await query.edit_message_text(
+                _format_product_text(refreshed),
+                reply_markup=_product_actions_keyboard(refreshed),
+            )
             await query.message.reply_text(
                 f"{updated['name']} marked as {updated['availability_display']}."
             )
+        elif data.startswith("product_delete_confirm:"):
+            product_id = data.split(":", 1)[1]
+            product = api.get(f"/admin/products/{product_id}/", admin_id)
+            kb = InlineKeyboardMarkup(
+                [
+                    [
+                        InlineKeyboardButton("Yes, Delete", callback_data=f"product_delete_execute:{product_id}"),
+                        InlineKeyboardButton("Cancel", callback_data=f"product_delete_cancel:{product_id}"),
+                    ]
+                ]
+            )
+            await query.edit_message_text(
+                f"Are you sure you want to delete this item?\n\n"
+                f"#{product['id']} - {product['name']} (ETB {product['price']})\n\n"
+                f"This action cannot be undone.",
+                reply_markup=kb,
+            )
+        elif data.startswith("product_delete_cancel:"):
+            product_id = data.split(":", 1)[1]
+            product = api.get(f"/admin/products/{product_id}/", admin_id)
+            await query.edit_message_text(
+                _format_product_text(product),
+                reply_markup=_product_actions_keyboard(product),
+            )
+        elif data.startswith("product_delete_execute:"):
+            product_id = data.split(":", 1)[1]
+            product = api.get(f"/admin/products/{product_id}/", admin_id)
+            try:
+                api.delete(f"/admin/products/{product_id}/", admin_id)
+                await query.edit_message_text(f"Deleted item #{product_id}: {product['name']}.")
+            except Exception as del_exc:
+                await query.edit_message_text(
+                    _format_product_text(product),
+                    reply_markup=_product_actions_keyboard(product),
+                )
+                await query.message.reply_text(f"Could not delete #{product_id}: {del_exc}")
     except Exception as exc:
         logger.exception("Callback error: %s", exc)
         await query.message.reply_text(f"Action failed: {exc}")
@@ -676,6 +823,386 @@ async def add_product_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE)
     return ConversationHandler.END
 
 
+# /editproduct and inline Edit ConversationHandler
+def _edit_fields_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Name", callback_data="editfield:name"),
+                InlineKeyboardButton("Brand", callback_data="editfield:brand"),
+            ],
+            [
+                InlineKeyboardButton("Price", callback_data="editfield:price"),
+                InlineKeyboardButton("Size", callback_data="editfield:size"),
+            ],
+            [
+                InlineKeyboardButton("Color", callback_data="editfield:color"),
+                InlineKeyboardButton("Category", callback_data="editfield:category"),
+            ],
+            [
+                InlineKeyboardButton("Condition", callback_data="editfield:condition"),
+                InlineKeyboardButton("Description", callback_data="editfield:description"),
+            ],
+            [
+                InlineKeyboardButton("Status", callback_data="editfield:status"),
+                InlineKeyboardButton("Stock", callback_data="editfield:stock"),
+            ],
+            [
+                InlineKeyboardButton("Update Photo", callback_data="editfield:photo"),
+            ],
+            [
+                InlineKeyboardButton("Done Editing", callback_data="edit_done"),
+            ],
+        ]
+    )
+
+
+def _edit_category_keyboard() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton("Hoodie", callback_data="editcat:hoodie"),
+                InlineKeyboardButton("Trouser", callback_data="editcat:trouser"),
+                InlineKeyboardButton("T-Shirt", callback_data="editcat:tshirt"),
+            ],
+            [
+                InlineKeyboardButton("Shoe", callback_data="editcat:shoe"),
+                InlineKeyboardButton("Bags", callback_data="editcat:bags"),
+                InlineKeyboardButton("Others", callback_data="editcat:others"),
+            ],
+            [InlineKeyboardButton("Back", callback_data="editcat:back")],
+        ]
+    )
+
+
+def _edit_condition_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(label, callback_data=f"editcond:{code}")]
+        for label, code in CONDITION_OPTIONS
+    ]
+    rows.append([InlineKeyboardButton("Back", callback_data="editcond:back")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _edit_status_keyboard() -> InlineKeyboardMarkup:
+    rows = [
+        [InlineKeyboardButton(label, callback_data=f"editstatus:{code}")]
+        for label, code in STATUS_OPTIONS
+    ]
+    rows.append([InlineKeyboardButton("Back", callback_data="editstatus:back")])
+    return InlineKeyboardMarkup(rows)
+
+
+def _clear_edit_context(context: ContextTypes.DEFAULT_TYPE) -> None:
+    context.user_data.pop("edit_product_id", None)
+    context.user_data.pop("edit_product", None)
+    context.user_data.pop("edit_field", None)
+
+
+async def _send_edit_menu(target, product: dict, prefix: str = "") -> None:
+    text = (
+        f"{prefix}"
+        f"{_format_product_text(product, include_full_description=True)}\n\n"
+        f"Select a field to edit (or tap Done Editing):"
+    )
+    await target.reply_text(text, reply_markup=_edit_fields_keyboard())
+
+
+async def _open_edit_session(target, context: ContextTypes.DEFAULT_TYPE, admin_id: int, product_id: int) -> int:
+    try:
+        product = api.get(f"/admin/products/{product_id}/", admin_id)
+    except Exception as exc:
+        _clear_edit_context(context)
+        await target.reply_text(f"Could not load item #{product_id}: {exc}")
+        return ConversationHandler.END
+
+    context.user_data["edit_product_id"] = product_id
+    context.user_data["edit_product"] = product
+    context.user_data.pop("edit_field", None)
+    await _send_edit_menu(target, product)
+    return EDIT_MENU
+
+
+async def edit_product_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+    query = update.callback_query
+    await query.answer()
+    product_id = int((query.data or "").split(":", 1)[1])
+    return await _open_edit_session(query.message, context, update.effective_user.id, product_id)
+
+
+async def edit_product_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+    args = context.args or []
+    if not args or not args[0].isdigit():
+        await update.message.reply_text(
+            "Usage: /editproduct <product_id>\nOr run /products and tap Edit on any item."
+        )
+        return ConversationHandler.END
+    return await _open_edit_session(update.message, context, update.effective_user.id, int(args[0]))
+
+
+async def edit_product_field_select(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+    query = update.callback_query
+    await query.answer()
+    field = (query.data or "").split(":", 1)[1]
+    product = context.user_data.get("edit_product") or {}
+    context.user_data["edit_field"] = field
+
+    if field == "category":
+        current_cat = (product.get("category") or {}).get("name", "None")
+        await query.message.reply_text(
+            f"Current category: {current_cat}\nSelect new category:",
+            reply_markup=_edit_category_keyboard(),
+        )
+        return EDIT_CATEGORY
+
+    if field == "condition":
+        current_cond = product.get("condition_display") or product.get("condition") or "Unknown"
+        await query.message.reply_text(
+            f"Current condition: {current_cond}\nSelect new condition:",
+            reply_markup=_edit_condition_keyboard(),
+        )
+        return EDIT_CONDITION
+
+    if field == "status":
+        current_status = product.get("availability_display") or product.get("availability_status") or "Unknown"
+        await query.message.reply_text(
+            f"Current status: {current_status}\nSelect new availability status:",
+            reply_markup=_edit_status_keyboard(),
+        )
+        return EDIT_STATUS
+
+    if field == "photo":
+        await query.message.reply_text(
+            "Send the new primary photo for this item (or /back to return, /cancel to exit):"
+        )
+        return EDIT_PHOTO
+
+    if field not in EDIT_FIELD_PROMPTS:
+        await query.message.reply_text("Unknown field.")
+        return EDIT_MENU
+
+    current_map = {
+        "name": product.get("name", ""),
+        "brand": product.get("brand") or "(empty)",
+        "price": f"ETB {product.get('price', '')}",
+        "size": product.get("size") or "(empty)",
+        "color": product.get("color") or "(empty)",
+        "description": product.get("description") or "(empty)",
+        "stock": str(product.get("stock_quantity", 0)),
+    }
+    await query.message.reply_text(
+        f"Current {field}: {current_map[field]}\n{EDIT_FIELD_PROMPTS[field]}\n(Send /back to return or /cancel to exit)"
+    )
+    return EDIT_TEXT_VALUE
+
+
+async def _apply_product_patch(
+    target,
+    context: ContextTypes.DEFAULT_TYPE,
+    admin_id: int,
+    payload: dict,
+    success_label: str,
+) -> int:
+    product_id = context.user_data.get("edit_product_id")
+    if not product_id:
+        _clear_edit_context(context)
+        await target.reply_text("Edit session expired. Please select Edit on the item again.")
+        return ConversationHandler.END
+    try:
+        api.patch(f"/admin/products/{product_id}/", admin_id, json=payload)
+        refreshed = api.get(f"/admin/products/{product_id}/", admin_id)
+        context.user_data["edit_product"] = refreshed
+        context.user_data.pop("edit_field", None)
+        await _send_edit_menu(target, refreshed, prefix=f"Updated {success_label}.\n\n")
+        return EDIT_MENU
+    except Exception as exc:
+        await target.reply_text(f"Failed to update {success_label}: {exc}")
+        return EDIT_MENU
+
+
+async def edit_product_text_value(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    field = context.user_data.get("edit_field")
+    product_id = context.user_data.get("edit_product_id")
+    if not field or not product_id:
+        _clear_edit_context(context)
+        await update.message.reply_text("Edit session expired. Please tap Edit on the item again.")
+        return ConversationHandler.END
+
+    text = update.message.text.strip()
+    if field == "name":
+        if not text:
+            await update.message.reply_text("Name cannot be empty. Enter the new product name:")
+            return EDIT_TEXT_VALUE
+        payload = {"name": text[:200]}
+    elif field == "brand":
+        payload = {"brand": text[:120]}
+    elif field == "size":
+        payload = {"size": text[:40]}
+    elif field == "color":
+        payload = {"color": text[:60]}
+    elif field == "description":
+        payload = {"description": text}
+    elif field == "price":
+        raw = text.replace(",", "")
+        try:
+            val = Decimal(raw)
+            if val < Decimal("1.00"):
+                raise InvalidOperation()
+        except (InvalidOperation, ValueError):
+            await update.message.reply_text("Invalid price. Enter a number of at least 1.00 ETB (e.g. 950):")
+            return EDIT_TEXT_VALUE
+        payload = {"price": str(val)}
+    elif field == "stock":
+        try:
+            qty = int(text)
+            if qty < 0:
+                raise ValueError()
+        except ValueError:
+            await update.message.reply_text("Invalid stock quantity. Enter a whole number 0 or greater:")
+            return EDIT_TEXT_VALUE
+        payload = {"stock_quantity": qty}
+        current = context.user_data.get("edit_product") or {}
+        if qty == 0:
+            payload["availability_status"] = "sold"
+        elif current.get("availability_status") == "sold":
+            payload["availability_status"] = "available"
+    else:
+        return EDIT_MENU
+
+    return await _apply_product_patch(update.message, context, update.effective_user.id, payload, field)
+
+
+async def edit_product_clear_field(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    field = context.user_data.get("edit_field")
+    if field not in ("brand", "size", "color", "description"):
+        await update.message.reply_text(f"Field '{field}' cannot be cleared. Enter a value or send /back:")
+        return EDIT_TEXT_VALUE
+    return await _apply_product_patch(update.message, context, update.effective_user.id, {field: ""}, field)
+
+
+async def edit_product_back_from_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    product = context.user_data.get("edit_product")
+    context.user_data.pop("edit_field", None)
+    if not product:
+        _clear_edit_context(context)
+        return ConversationHandler.END
+    await _send_edit_menu(update.message, product)
+    return EDIT_MENU
+
+
+async def edit_product_category_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+    query = update.callback_query
+    await query.answer()
+    cat_key = (query.data or "").split(":", 1)[1]
+    if cat_key == "back":
+        await _send_edit_menu(query.message, context.user_data.get("edit_product") or {})
+        return EDIT_MENU
+    cfg = CATEGORY_CONFIG.get(cat_key)
+    if not cfg:
+        await query.message.reply_text("Unknown category.")
+        return EDIT_CATEGORY
+    return await _apply_product_patch(
+        query.message,
+        context,
+        update.effective_user.id,
+        {"category_name": cfg["category_name"]},
+        "category",
+    )
+
+
+async def edit_product_condition_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+    query = update.callback_query
+    await query.answer()
+    code = (query.data or "").split(":", 1)[1]
+    if code == "back":
+        await _send_edit_menu(query.message, context.user_data.get("edit_product") or {})
+        return EDIT_MENU
+    return await _apply_product_patch(
+        query.message,
+        context,
+        update.effective_user.id,
+        {"condition": code},
+        "condition",
+    )
+
+
+async def edit_product_status_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return ConversationHandler.END
+    query = update.callback_query
+    await query.answer()
+    code = (query.data or "").split(":", 1)[1]
+    if code == "back":
+        await _send_edit_menu(query.message, context.user_data.get("edit_product") or {})
+        return EDIT_MENU
+    current_stock = int((context.user_data.get("edit_product") or {}).get("stock_quantity") or 0)
+    payload = {
+        "availability_status": code,
+        "stock_quantity": max(current_stock, 1) if code == "available" else 0,
+    }
+    return await _apply_product_patch(
+        query.message,
+        context,
+        update.effective_user.id,
+        payload,
+        "status",
+    )
+
+
+async def edit_product_photo(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    product_id = context.user_data.get("edit_product_id")
+    if not product_id:
+        _clear_edit_context(context)
+        await update.message.reply_text("Edit session expired. Please tap Edit on the item again.")
+        return ConversationHandler.END
+    admin_id = update.effective_user.id
+    photo = update.message.photo[-1]
+    tg_file = await photo.get_file()
+    buf = io.BytesIO()
+    await tg_file.download_to_memory(buf)
+    try:
+        api.upload_product_image(product_id, admin_id, buf.getvalue())
+        refreshed = api.get(f"/admin/products/{product_id}/", admin_id)
+        context.user_data["edit_product"] = refreshed
+        context.user_data.pop("edit_field", None)
+        await _send_edit_menu(update.message, refreshed, prefix="Primary photo updated.\n\n")
+    except Exception as exc:
+        await update.message.reply_text(f"Failed to upload photo: {exc}")
+    return EDIT_MENU
+
+
+async def edit_product_done(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    query = update.callback_query
+    await query.answer()
+    product = context.user_data.get("edit_product")
+    _clear_edit_context(context)
+    name = product["name"] if product else "item"
+    await query.edit_message_text(f"Finished editing {name}.")
+    return ConversationHandler.END
+
+
+async def edit_product_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    _clear_edit_context(context)
+    await update.message.reply_text("Product editing cancelled.")
+    return ConversationHandler.END
+
+
 def build_application() -> Application:
     if not BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not set.")
@@ -709,6 +1236,36 @@ def build_application() -> Application:
         allow_reentry=True,
     )
 
+    edit_product_conv = ConversationHandler(
+        entry_points=[
+            CallbackQueryHandler(edit_product_start, pattern=r"^product_edit_menu:\d+$"),
+            CommandHandler("editproduct", edit_product_command),
+        ],
+        states={
+            EDIT_MENU: [
+                CallbackQueryHandler(edit_product_field_select, pattern=r"^editfield:"),
+                CallbackQueryHandler(edit_product_done, pattern=r"^edit_done$"),
+            ],
+            EDIT_TEXT_VALUE: [
+                CommandHandler("clear", edit_product_clear_field),
+                CommandHandler("back", edit_product_back_from_input),
+                MessageHandler(filters.TEXT & ~filters.COMMAND, edit_product_text_value),
+            ],
+            EDIT_CATEGORY: [CallbackQueryHandler(edit_product_category_button, pattern=r"^editcat:")],
+            EDIT_CONDITION: [CallbackQueryHandler(edit_product_condition_button, pattern=r"^editcond:")],
+            EDIT_STATUS: [CallbackQueryHandler(edit_product_status_button, pattern=r"^editstatus:")],
+            EDIT_PHOTO: [
+                CommandHandler("back", edit_product_back_from_input),
+                MessageHandler(filters.PHOTO, edit_product_photo),
+            ],
+        },
+        fallbacks=[
+            CommandHandler("cancel", edit_product_cancel),
+            CallbackQueryHandler(edit_product_done, pattern=r"^edit_done$"),
+        ],
+        allow_reentry=True,
+    )
+
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("orders", cmd_orders))
@@ -717,6 +1274,7 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("products", cmd_products))
     app.add_handler(CommandHandler("sales", cmd_sales))
     app.add_handler(add_product_conv)
+    app.add_handler(edit_product_conv)
     app.add_handler(CallbackQueryHandler(handle_callback))
     return app
 
