@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 
-const SITE_URL = import.meta.env.VITE_SITE_URL || 'https://aastuthrifts.com';
+const SITE_URL = (
+  import.meta.env.VITE_SITE_URL || 'https://aastu-thrifts-web-g848.onrender.com'
+).replace(/\/+$/, '');
 
 function setMetaTag(attrName, attrValue, content) {
   if (!content) return;
@@ -18,7 +20,7 @@ export default function SEO({
   description,
   canonicalPath = '/',
   ogType = 'website',
-  ogImage = `${SITE_URL}/og-cover.svg`,
+  ogImage = `${SITE_URL}/logo.png`,
   structuredData = null,
 }) {
   useEffect(() => {
@@ -38,10 +40,12 @@ export default function SEO({
     setMetaTag('property', 'og:url', canonicalUrl);
     setMetaTag('property', 'og:site_name', 'AASTU Thrifts');
     setMetaTag('property', 'og:image', ogImage);
+    setMetaTag('property', 'og:image:alt', 'AASTU Thrifts Logo');
     setMetaTag('name', 'twitter:card', 'summary_large_image');
     setMetaTag('name', 'twitter:title', fullTitle);
     setMetaTag('name', 'twitter:description', desc);
     setMetaTag('name', 'twitter:image', ogImage);
+    setMetaTag('name', 'twitter:image:alt', 'AASTU Thrifts Logo');
 
     let link = document.head.querySelector('link[rel="canonical"]');
     if (!link) {
