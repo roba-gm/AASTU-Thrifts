@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { Phone } from 'lucide-react';
 import SEO from '../components/SEO';
 
 export default function AboutPage() {
@@ -45,9 +46,15 @@ export default function AboutPage() {
           </div>
         </div>
 
-        <Link to="/shop" className="btn-accent mt-10">
-          Browse Available Pieces
-        </Link>
+        <div className="mt-10 flex flex-wrap items-center gap-4">
+          <Link to="/shop" className="btn-accent">
+            Browse Available Pieces
+          </Link>
+          <a href="tel:+25966710493" className="btn-outline inline-flex items-center gap-2">
+            <Phone className="h-4 w-4 text-terracotta" />
+            <span>Call +25966710493</span>
+          </a>
+        </div>
       </div>
     </>
   );
