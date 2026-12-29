@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { Phone } from 'lucide-react';
 import api from '../api/client';
 import SEO from '../components/SEO';
 import { useAuth } from '../context/AuthContext';
@@ -155,7 +156,7 @@ export default function CheckoutPage() {
                     checked={form.payment_method === 'bank_transfer'}
                     onChange={(e) => setForm({ ...form, payment_method: e.target.value })}
                   />
-                  <span>Bank Transfer</span>
+                  <span>Bank Transfer (CBE / Awash Bank)</span>
                 </label>
               </div>
             </div>
@@ -211,6 +212,13 @@ export default function CheckoutPage() {
               >
                 {submitting ? 'Placing Order...' : 'Place Order'}
               </button>
+
+              <p className="mt-4 text-center text-xs text-charcoal/80">
+                Need help?{' '}
+                <a href="tel:+25966710493" className="inline-flex items-center gap-1 font-semibold text-navy hover:text-terracotta">
+                  <Phone className="h-3 w-3" /> Call +25966710493
+                </a>
+              </p>
             </div>
           </div>
         </form>
