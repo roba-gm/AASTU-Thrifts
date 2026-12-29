@@ -314,3 +314,13 @@ class AastuThriftsAPITests(TestCase):
         self.assertEqual(del_resp.status_code, 400)
         self.assertIn("existing orders", del_resp.data["detail"])
         self.assertTrue(Product.objects.filter(pk=self.product.id).exists())
+
+    def test_public_payment_info_includes_accounts_and_phone(self):
+        resp = self.client.get("/api/store-settings/payment-info/")
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.data["account_name"], "Roba Girmaye")
+        self.assertEqual(resp.data["telebirr_number"], "0984518604")
+        self.assertEqual(resp.data["account_number"], "1000406284623")
+        self.assertEqual(resp.data["secondary_bank_name"], "Awash Bank")
+        self.assertEqual(resp.data["secondary_account_number"], "013351419348900")
+        self.assertEqual(resp.data["store_phone"], "+25966710493")
