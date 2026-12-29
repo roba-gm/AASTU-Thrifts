@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, NavLink, useNavigate } from 'react-router-dom';
-import { Menu, Search, ShoppingBag, User, X } from 'lucide-react';
+import { Menu, Phone, Search, ShoppingBag, User, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useCart } from '../context/CartContext';
 import BrandLogo from './BrandLogo';
@@ -28,7 +28,15 @@ export default function Navbar() {
     <header className="sticky top-0 z-40 border-b border-lightgray bg-offwhite/95 backdrop-blur">
       {/* Mandatory Top Announcement Bar on every page */}
       <div className="bg-navy px-4 py-2 text-center text-xs font-medium tracking-wide text-offwhite sm:text-sm">
-        Free delivery in AASTU campus
+        <span>Free delivery in AASTU campus</span>
+        <span className="mx-2 text-lightgray/50">|</span>
+        <a
+          href="tel:+25966710493"
+          className="inline-flex items-center gap-1 underline decoration-terracotta underline-offset-2 transition hover:text-terracotta"
+        >
+          <Phone className="h-3.5 w-3.5" />
+          <span>Call +25966710493</span>
+        </a>
       </div>
 
       <div className="mx-auto flex max-w-7xl items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
