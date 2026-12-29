@@ -26,6 +26,9 @@ def _env_list(name: str, default: list[str] | None = None) -> list[str]:
 SECRET_KEY = os.getenv("SECRET_KEY", "dev-insecure-secret-key-change-in-production")
 DEBUG = _env_bool("DEBUG", True)
 ALLOWED_HOSTS = _env_list("ALLOWED_HOSTS", ["localhost", "127.0.0.1"])
+RENDER_EXTERNAL_HOSTNAME = os.getenv("RENDER_EXTERNAL_HOSTNAME", "").strip()
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
 SITE_URL = os.getenv("SITE_URL", "http://localhost:5173").rstrip("/")
 
 INSTALLED_APPS = [
