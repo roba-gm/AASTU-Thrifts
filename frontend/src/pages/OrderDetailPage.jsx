@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link, useLocation, useParams } from 'react-router-dom';
+import { Phone } from 'lucide-react';
 import api from '../api/client';
+import CopyButton from '../components/CopyButton';
 import SEO from '../components/SEO';
 import { extractErrorMessage, formatETB } from '../utils/format';
 
@@ -148,15 +150,52 @@ export default function OrderDetailPage() {
                 </p>
                 <div className="mt-4 space-y-3 text-sm">
                   <div className="rounded border border-lightgray bg-white p-3">
-                    <p className="font-semibold text-navy">Telebirr</p>
-                    <p className="text-gray-700">Number: {paymentInfo.telebirr_number}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-navy">Telebirr</p>
+                      <CopyButton value={paymentInfo.telebirr_number} label="Copy Number" />
+                    </div>
+                    <p className="mt-1 font-mono text-sm font-medium text-navy select-all">
+                      {paymentInfo.telebirr_number}
+                    </p>
                     <p className="text-gray-700">Account Name: {paymentInfo.account_name}</p>
                   </div>
+
                   <div className="rounded border border-lightgray bg-white p-3">
-                    <p className="font-semibold text-navy">Bank Transfer ({paymentInfo.bank_name})</p>
-                    <p className="text-gray-700">Account Number: {paymentInfo.account_number}</p>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="font-semibold text-navy">{paymentInfo.bank_name}</p>
+                      <CopyButton value={paymentInfo.account_number} label="Copy Account" />
+                    </div>
+                    <p className="mt-1 font-mono text-sm font-medium text-navy select-all">
+                      {paymentInfo.account_number}
+                    </p>
                     <p className="text-gray-700">Account Name: {paymentInfo.account_name}</p>
                   </div>
+
+                  {paymentInfo.secondary_account_number && (
+                    <div className="rounded border border-lightgray bg-white p-3">
+                      <div className="flex items-center justify-between gap-2">
+                        <p className="font-semibold text-navy">
+                          {paymentInfo.secondary_bank_name || 'Awash Bank'}
+                        </p>
+                        <CopyButton value={paymentInfo.secondary_account_number} label="Copy Account" />
+                      </div>
+                      <p className="mt-1 font-mono text-sm font-medium text-navy select-all">
+                        {paymentInfo.secondary_account_number}
+                      </p>
+                      <p className="text-gray-700">Account Name: {paymentInfo.account_name}</p>
+                    </div>
+                  )}
+                </div>
+
+                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-lightgray pt-3 text-xs text-charcoal/80">
+                  <span>Questions about payment or delivery?</span>
+                  <a
+                    href={`tel:${paymentInfo.store_phone || '+25966710493'}`}
+                    className="inline-flex items-center gap-1.5 font-semibold text-terracotta hover:underline"
+                  >
+                    <Phone className="h-3.5 w-3.5" />
+                    Call {paymentInfo.store_phone || '+25966710493'}
+                  </a>
                 </div>
               </div>
             )}
@@ -194,7 +233,7 @@ export default function OrderDetailPage() {
                     className="input-field"
                   >
                     <option value="telebirr">Telebirr</option>
-                    <option value="bank_transfer">Bank Transfer</option>
+                    <option value="bank_transfer">Bank Transfer (CBE / Awash Bank)</option>
                   </select>
                 </div>
                 <div>
