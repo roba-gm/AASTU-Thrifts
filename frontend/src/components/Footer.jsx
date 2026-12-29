@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom';
+import { Phone } from 'lucide-react';
 
 export default function Footer() {
   return (
@@ -15,6 +16,15 @@ export default function Footer() {
               University (AASTU), Ethiopia. Handpicked one-of-a-kind pieces with free delivery in
               AASTU campus.
             </p>
+            <div className="mt-4">
+              <a
+                href="tel:+25966710493"
+                className="inline-flex items-center gap-2 rounded-md border border-navy-light bg-navy-light/50 px-3.5 py-2 text-sm font-medium text-offwhite transition hover:border-terracotta hover:text-terracotta"
+              >
+                <Phone className="h-4 w-4 text-terracotta" />
+                <span>Call Us: +25966710493</span>
+              </a>
+            </div>
           </div>
 
           <div>
