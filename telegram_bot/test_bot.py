@@ -67,7 +67,7 @@ class TestTelegramBotEditDelete(unittest.IsolatedAsyncioTestCase):
         with patch.object(bot.api, "get", return_value=payload) as mock_get:
             await bot._send_products_list(target, 999001, availability="all", page=1)
 
-        mock_get.assert_called_once_with("/admin/products/", 999001, params={"page": 1, "page_size": 8})
+        mock_get.assert_called_once_with("/admin/products/", 999001, params={"page": 1, "page_size": 5})
         self.assertEqual(target.reply_text.await_count, 2)
         first_call_kwargs = target.reply_text.await_args_list[0].kwargs
         keyboard = first_call_kwargs["reply_markup"].inline_keyboard
@@ -78,11 +78,12 @@ class TestTelegramBotEditDelete(unittest.IsolatedAsyncioTestCase):
 
     async def test_delete_confirm_cancel_and_execute(self):
         product = _sample_product()
-        update, query, _ = _make_callback_update("product_delete_confirm:7")
-        with patch.object(bot.api, "get", return_value=product):
-            await bot.handle_callback(update, MagicMock())
+        update, query, msg = _make_callback_update("product_delete_confirm:7")
+        msg.text = "#7 - Vintage Navy Hoodie [Hoodies]\nPrice: ETB 950.00"
+        await bot.handle_callback(update, MagicMock())
         query.edit_message_text.assert_awaited_once()
         self.assertIn("Are you sure you want to delete", query.edit_message_text.await_args.args[0])
+        self.assertIn("#7 - Vintage Navy Hoodie", query.edit_message_text.await_args.args[0])
 
         update_cancel, query_cancel, _ = _make_callback_update("product_delete_cancel:7")
         with patch.object(bot.api, "get", return_value=product):
@@ -90,10 +91,7 @@ class TestTelegramBotEditDelete(unittest.IsolatedAsyncioTestCase):
         self.assertIn("#7 - Vintage Navy Hoodie", query_cancel.edit_message_text.await_args.args[0])
 
         update_exec, query_exec, _ = _make_callback_update("product_delete_execute:7")
-        with (
-            patch.object(bot.api, "get", return_value=product),
-            patch.object(bot.api, "delete", return_value=None) as mock_del,
-        ):
+        with patch.object(bot.api, "delete", return_value=None) as mock_del:
             await bot.handle_callback(update_exec, MagicMock())
         mock_del.assert_called_once_with("/admin/products/7/", 999001)
         self.assertIn("Deleted item #7", query_exec.edit_message_text.await_args.args[0])
@@ -161,10 +159,29 @@ class TestTelegramBotEditDelete(unittest.IsolatedAsyncioTestCase):
         bad_resp = MagicMock()
         bad_resp.ok = False
         bad_resp.json.return_value = {"detail": "Cannot delete this product."}
-        with patch("api_client.requests.delete", return_value=bad_resp):
+        with patch.object(client.session, "delete", return_value=bad_resp):
             with self.assertRaises(RuntimeError) as ctx:
                 client.delete("/admin/products/7/", 999001)
         self.assertEqual(str(ctx.exception), "Cannot delete this product.")
+
+    async def test_start_sets_reply_menu_keyboard_and_commands(self):
+        update, context, msg = _make_message_update("/start")
+        await bot.cmd_start(update, context)
+        msg.reply_text.assert_awaited_once()
+        markup = msg.reply_text.await_args.kwargs["reply_markup"]
+        labels = [btn.text for row in markup.keyboard for btn in row]
+        self.assertIn(bot.MENU_BTN_PRODUCTS, labels)
+        self.assertIn(bot.MENU_BTN_ADD, labels)
+        self.assertIn(bot.MENU_BTN_PENDING, labels)
+        self.assertIn(bot.MENU_BTN_ORDERS, labels)
+        self.assertIn(bot.MENU_BTN_PAYMENTS, labels)
+        self.assertIn(bot.MENU_BTN_SALES, labels)
+        self.assertIn(bot.MENU_BTN_MENU, labels)
+        self.assertIn(bot.MENU_BTN_HELP, labels)
+        command_names = [c.command for c in bot.BOT_COMMANDS]
+        self.assertIn("products", command_names)
+        self.assertIn("addproduct", command_names)
+        self.assertIn("menu", command_names)
 
 
 if __name__ == "__main__":
