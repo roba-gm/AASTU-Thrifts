@@ -3,10 +3,12 @@ from django.db import models
 
 class StoreSettings(models.Model):
     bank_name = models.CharField(max_length=120, default="Commercial Bank of Ethiopia (CBE)")
-    account_name = models.CharField(max_length=150, default="AASTU Thrifts")
-    account_number = models.CharField(max_length=60, default="1000000000000")
-    telebirr_number = models.CharField(max_length=30, default="0911000000")
-    store_phone = models.CharField(max_length=30, default="+251911000000")
+    account_name = models.CharField(max_length=150, default="Roba Girmaye")
+    account_number = models.CharField(max_length=60, default="1000406284623")
+    secondary_bank_name = models.CharField(max_length=120, blank=True, default="Awash Bank")
+    secondary_account_number = models.CharField(max_length=60, blank=True, default="013351419348900")
+    telebirr_number = models.CharField(max_length=30, default="0984518604")
+    store_phone = models.CharField(max_length=30, default="+25966710493")
     telegram_chat_id = models.CharField(max_length=64, blank=True)
     reservation_duration_minutes = models.PositiveIntegerField(default=30)
     pickup_instructions = models.TextField(
