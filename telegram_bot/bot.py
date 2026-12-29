@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import os
@@ -5,7 +6,14 @@ import threading
 from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from dotenv import load_dotenv
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram import (
+    BotCommand,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    MenuButtonCommands,
+    ReplyKeyboardMarkup,
+    Update,
+)
 from telegram.ext import (
     Application,
     CallbackQueryHandler,
@@ -33,6 +41,31 @@ ADMIN_IDS = {
 }
 
 api = DjangoAPIClient()
+
+MENU_BTN_PRODUCTS = "Manage Products"
+MENU_BTN_ADD = "Add Product"
+MENU_BTN_PENDING = "Pending Orders"
+MENU_BTN_ORDERS = "Recent Orders"
+MENU_BTN_PAYMENTS = "Payments"
+MENU_BTN_SALES = "Sales Report"
+MENU_BTN_MENU = "Main Menu"
+MENU_BTN_HELP = "Help"
+
+BOT_COMMANDS = [
+    BotCommand("start", "Open admin menu and keyboard buttons"),
+    BotCommand("menu", "Show inline quick actions"),
+    BotCommand("products", "View, edit, or delete items"),
+    BotCommand("addproduct", "Add a new item"),
+    BotCommand("pending", "View pending orders"),
+    BotCommand("orders", "View recent orders"),
+    BotCommand("payments", "Verify payment submissions"),
+    BotCommand("sales", "View sales statistics"),
+    BotCommand("help", "Show admin commands"),
+]
+
+
+async def _api_call(func, *args, **kwargs):
+    return await asyncio.to_thread(func, *args, **kwargs)
 
 (
     ADD_CATEGORY,
@@ -135,6 +168,19 @@ async def _reject_unauthorized(update: Update) -> None:
         await update.callback_query.answer("Unauthorized.", show_alert=True)
 
 
+def _reply_menu_keyboard() -> ReplyKeyboardMarkup:
+    return ReplyKeyboardMarkup(
+        [
+            [MENU_BTN_PRODUCTS, MENU_BTN_ADD],
+            [MENU_BTN_PENDING, MENU_BTN_ORDERS],
+            [MENU_BTN_PAYMENTS, MENU_BTN_SALES],
+            [MENU_BTN_MENU, MENU_BTN_HELP],
+        ],
+        resize_keyboard=True,
+        is_persistent=True,
+    )
+
+
 def _main_menu_keyboard() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         [
@@ -223,7 +269,17 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _reject_unauthorized(update)
         return
     await update.message.reply_text(
-        "AASTU Thrifts Store Administration\nSelect an action below or use /help to see commands.",
+        "AASTU Thrifts Store Administration\nUse the menu buttons below anytime or /help for commands.",
+        reply_markup=_reply_menu_keyboard(),
+    )
+
+
+async def cmd_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    if not _is_authorized(update):
+        await _reject_unauthorized(update)
+        return
+    await update.message.reply_text(
+        "Select an action:",
         reply_markup=_main_menu_keyboard(),
     )
 
@@ -234,7 +290,8 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
     text = (
         "AASTU Thrifts Admin Commands:\n"
-        "/start - Open management menu\n"
+        "/start - Open management menu & keyboard buttons\n"
+        "/menu - Show inline quick actions\n"
         "/orders - View recent orders\n"
         "/pending - View pending orders\n"
         "/payments - View payment submissions\n"
@@ -248,20 +305,21 @@ async def cmd_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def _send_orders_list(target, admin_id: int, pending_only: bool = False) -> None:
-    params = {"page_size": 10}
     if pending_only:
-        params["order_status"] = "payment_submitted"
-    data = api.get("/admin/orders/", admin_id, params=params)
-    orders = data.get("results", [])
-    if pending_only:
-        pending_unpaid = api.get("/admin/orders/", admin_id, params={"order_status": "pending_payment", "page_size": 5}).get("results", [])
-        orders = orders + pending_unpaid
+        submitted_data, unpaid_data = await asyncio.gather(
+            _api_call(api.get, "/admin/orders/", admin_id, params={"order_status": "payment_submitted", "page_size": 8}),
+            _api_call(api.get, "/admin/orders/", admin_id, params={"order_status": "pending_payment", "page_size": 5}),
+        )
+        orders = submitted_data.get("results", []) + unpaid_data.get("results", [])
+    else:
+        data = await _api_call(api.get, "/admin/orders/", admin_id, params={"page_size": 8})
+        orders = data.get("results", [])
 
     if not orders:
         await target.reply_text("No matching orders found.")
         return
 
-    for order in orders[:8]:
+    for order in orders[:6]:
         await target.reply_text(_format_order_text(order), reply_markup=_order_actions_keyboard(order))
 
 
@@ -280,13 +338,15 @@ async def cmd_pending(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
 
 
 async def _send_payments_list(target, admin_id: int) -> None:
-    data = api.get("/admin/payments/", admin_id, params={"payment_status": "verification_pending", "page_size": 10})
+    data = await _api_call(
+        api.get, "/admin/payments/", admin_id, params={"payment_status": "verification_pending", "page_size": 8}
+    )
     payments = data.get("results", [])
     if not payments:
         await target.reply_text("No pending payment submissions awaiting verification.")
         return
 
-    for p in payments[:8]:
+    for p in payments[:6]:
         text = (
             f"Payment #{p['id']} for {p['order_number']}\n"
             f"Customer: {p['customer_name']} ({p['customer_phone']})\n"
@@ -389,11 +449,11 @@ async def _send_products_list(
     availability: str = "all",
     page: int = 1,
 ) -> None:
-    params = {"page": page, "page_size": 8}
+    params = {"page": page, "page_size": 5}
     if availability in ("available", "sold", "reserved"):
         params["availability"] = availability
 
-    data = api.get("/admin/products/", admin_id, params=params)
+    data = await _api_call(api.get, "/admin/products/", admin_id, params=params)
     products = data.get("results", [])
     has_prev = bool(data.get("previous"))
     has_next = bool(data.get("next"))
@@ -423,7 +483,7 @@ async def cmd_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 
 async def _send_sales_report(target, admin_id: int, period: str = "daily") -> None:
-    report = api.get("/admin/sales/", admin_id, params={"period": period})
+    report = await _api_call(api.get, "/admin/sales/", admin_id, params={"period": period})
     top_lines = "\n".join(
         f"- {item['name']}: {item['units_sold']} sold (ETB {item['revenue']})"
         for item in report.get("best_selling_products", [])
@@ -488,11 +548,11 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await _send_sales_report(query.message, admin_id, period=period)
         elif data.startswith("order_view:"):
             order_id = data.split(":", 1)[1]
-            order = api.get(f"/admin/orders/{order_id}/", admin_id)
+            order = await _api_call(api.get, f"/admin/orders/{order_id}/", admin_id)
             await query.message.reply_text(_format_order_text(order), reply_markup=_order_actions_keyboard(order))
         elif data.startswith("payment_by_order:"):
             order_id = data.split(":", 1)[1]
-            order = api.get(f"/admin/orders/{order_id}/", admin_id)
+            order = await _api_call(api.get, f"/admin/orders/{order_id}/", admin_id)
             payment = order.get("payment_info")
             if not payment:
                 await query.message.reply_text(f"No payment submission yet for {order['order_number']}.")
@@ -516,20 +576,21 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
         elif data.startswith("payment_receipt:"):
             payment_id = data.split(":", 1)[1]
-            img_bytes = api.get_bytes(f"/payments/{payment_id}/receipt/", admin_id)
+            img_bytes = await _api_call(api.get_bytes, f"/payments/{payment_id}/receipt/", admin_id)
             await query.message.reply_photo(
                 photo=io.BytesIO(img_bytes),
                 caption=f"Payment receipt for Payment #{payment_id}",
             )
         elif data.startswith("payment_approve:"):
             payment_id = data.split(":", 1)[1]
-            result = api.post(f"/admin/payments/{payment_id}/verify/", admin_id)
+            result = await _api_call(api.post, f"/admin/payments/{payment_id}/verify/", admin_id)
             await query.message.reply_text(
                 f"Payment #{payment_id} for {result['order_number']} approved. Order status updated to Confirmed."
             )
         elif data.startswith("payment_reject:"):
             payment_id = data.split(":", 1)[1]
-            result = api.post(
+            result = await _api_call(
+                api.post,
                 f"/admin/payments/{payment_id}/reject/",
                 admin_id,
                 json={"reason": "Transaction could not be verified in store account."},
@@ -539,17 +600,17 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             )
         elif data.startswith("payment_confirm_order:") or data.startswith("payment_reject_order:"):
             action, order_id = data.split(":", 1)
-            order = api.get(f"/admin/orders/{order_id}/", admin_id)
+            order = await _api_call(api.get, f"/admin/orders/{order_id}/", admin_id)
             payment = order.get("payment_info")
             if not payment:
                 await query.message.reply_text(f"No payment proof submitted yet for {order['order_number']}.")
                 return
             pid = payment["id"]
             if action == "payment_confirm_order":
-                api.post(f"/admin/payments/{pid}/verify/", admin_id)
+                await _api_call(api.post, f"/admin/payments/{pid}/verify/", admin_id)
                 await query.message.reply_text(f"Payment verified for {order['order_number']}.")
             else:
-                api.post(f"/admin/payments/{pid}/reject/", admin_id, json={"reason": "Rejected by admin."})
+                await _api_call(api.post, f"/admin/payments/{pid}/reject/", admin_id, json={"reason": "Rejected by admin."})
                 await query.message.reply_text(f"Payment rejected for {order['order_number']}.")
         elif data.startswith("order_status_menu:"):
             order_id = data.split(":", 1)[1]
@@ -566,25 +627,24 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             await query.message.reply_text("Select new order status:", reply_markup=kb)
         elif data.startswith("order_set_status:"):
             _, order_id, new_status = data.split(":", 2)
-            updated = api.patch(f"/admin/orders/{order_id}/status/", admin_id, json={"order_status": new_status})
+            updated = await _api_call(
+                api.patch, f"/admin/orders/{order_id}/status/", admin_id, json={"order_status": new_status}
+            )
             await query.message.reply_text(
                 f"Order {updated['order_number']} status updated to {updated['order_status_display']}."
             )
         elif data.startswith("product_toggle_status:"):
             _, product_id, status_val = data.split(":", 2)
             payload = {"availability_status": status_val, "stock_quantity": 0 if status_val == "sold" else 1}
-            updated = api.patch(f"/admin/products/{product_id}/", admin_id, json=payload)
-            refreshed = api.get(f"/admin/products/{product_id}/", admin_id)
+            updated = await _api_call(api.patch, f"/admin/products/{product_id}/", admin_id, json=payload)
             await query.edit_message_text(
-                _format_product_text(refreshed),
-                reply_markup=_product_actions_keyboard(refreshed),
-            )
-            await query.message.reply_text(
-                f"{updated['name']} marked as {updated['availability_display']}."
+                _format_product_text(updated),
+                reply_markup=_product_actions_keyboard(updated),
             )
         elif data.startswith("product_delete_confirm:"):
             product_id = data.split(":", 1)[1]
-            product = api.get(f"/admin/products/{product_id}/", admin_id)
+            header_line = (getattr(query.message, "text", None) or "").splitlines()[0:1]
+            label = header_line[0] if header_line else f"Item #{product_id}"
             kb = InlineKeyboardMarkup(
                 [
                     [
@@ -594,29 +654,30 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 ]
             )
             await query.edit_message_text(
-                f"Are you sure you want to delete this item?\n\n"
-                f"#{product['id']} - {product['name']} (ETB {product['price']})\n\n"
-                f"This action cannot be undone.",
+                f"Are you sure you want to delete this item?\n\n{label}\n\nThis action cannot be undone.",
                 reply_markup=kb,
             )
         elif data.startswith("product_delete_cancel:"):
             product_id = data.split(":", 1)[1]
-            product = api.get(f"/admin/products/{product_id}/", admin_id)
+            product = await _api_call(api.get, f"/admin/products/{product_id}/", admin_id)
             await query.edit_message_text(
                 _format_product_text(product),
                 reply_markup=_product_actions_keyboard(product),
             )
         elif data.startswith("product_delete_execute:"):
             product_id = data.split(":", 1)[1]
-            product = api.get(f"/admin/products/{product_id}/", admin_id)
             try:
-                api.delete(f"/admin/products/{product_id}/", admin_id)
-                await query.edit_message_text(f"Deleted item #{product_id}: {product['name']}.")
+                await _api_call(api.delete, f"/admin/products/{product_id}/", admin_id)
+                await query.edit_message_text(f"Deleted item #{product_id}.")
             except Exception as del_exc:
-                await query.edit_message_text(
-                    _format_product_text(product),
-                    reply_markup=_product_actions_keyboard(product),
-                )
+                try:
+                    product = await _api_call(api.get, f"/admin/products/{product_id}/", admin_id)
+                    await query.edit_message_text(
+                        _format_product_text(product),
+                        reply_markup=_product_actions_keyboard(product),
+                    )
+                except Exception:
+                    pass
                 await query.message.reply_text(f"Could not delete #{product_id}: {del_exc}")
     except Exception as exc:
         logger.exception("Callback error: %s", exc)
@@ -788,9 +849,9 @@ async def _finalize_product_creation(update: Update, context: ContextTypes.DEFAU
     payload["availability_status"] = "available"
 
     try:
-        created = api.post("/admin/products/", admin_id, json=payload)
+        created = await _api_call(api.post, "/admin/products/", admin_id, json=payload)
         if photo_bytes:
-            api.upload_product_image(created["id"], admin_id, photo_bytes)
+            await _api_call(api.upload_product_image, created["id"], admin_id, photo_bytes)
         summary_parts = [f"ETB {created['price']}"]
         if created.get("size"):
             summary_parts.append(f"Size {created['size']}")
@@ -912,7 +973,7 @@ async def _send_edit_menu(target, product: dict, prefix: str = "") -> None:
 
 async def _open_edit_session(target, context: ContextTypes.DEFAULT_TYPE, admin_id: int, product_id: int) -> int:
     try:
-        product = api.get(f"/admin/products/{product_id}/", admin_id)
+        product = await _api_call(api.get, f"/admin/products/{product_id}/", admin_id)
     except Exception as exc:
         _clear_edit_context(context)
         await target.reply_text(f"Could not load item #{product_id}: {exc}")
@@ -1020,8 +1081,7 @@ async def _apply_product_patch(
         await target.reply_text("Edit session expired. Please select Edit on the item again.")
         return ConversationHandler.END
     try:
-        api.patch(f"/admin/products/{product_id}/", admin_id, json=payload)
-        refreshed = api.get(f"/admin/products/{product_id}/", admin_id)
+        refreshed = await _api_call(api.patch, f"/admin/products/{product_id}/", admin_id, json=payload)
         context.user_data["edit_product"] = refreshed
         context.user_data.pop("edit_field", None)
         await _send_edit_menu(target, refreshed, prefix=f"Updated {success_label}.\n\n")
@@ -1179,8 +1239,8 @@ async def edit_product_photo(update: Update, context: ContextTypes.DEFAULT_TYPE)
     buf = io.BytesIO()
     await tg_file.download_to_memory(buf)
     try:
-        api.upload_product_image(product_id, admin_id, buf.getvalue())
-        refreshed = api.get(f"/admin/products/{product_id}/", admin_id)
+        await _api_call(api.upload_product_image, product_id, admin_id, buf.getvalue())
+        refreshed = await _api_call(api.get, f"/admin/products/{product_id}/", admin_id)
         context.user_data["edit_product"] = refreshed
         context.user_data.pop("edit_field", None)
         await _send_edit_menu(update.message, refreshed, prefix="Primary photo updated.\n\n")
@@ -1205,16 +1265,73 @@ async def edit_product_cancel(update: Update, context: ContextTypes.DEFAULT_TYPE
     return ConversationHandler.END
 
 
+async def _exit_conv_to_action(update: Update, context: ContextTypes.DEFAULT_TYPE, action) -> int:
+    context.user_data.pop("new_product", None)
+    context.user_data.pop("add_cat_key", None)
+    _clear_edit_context(context)
+    await action(update, context)
+    return ConversationHandler.END
+
+
+async def _conv_to_products(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_products)
+
+
+async def _conv_to_pending(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_pending)
+
+
+async def _conv_to_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_orders)
+
+
+async def _conv_to_payments(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_payments)
+
+
+async def _conv_to_sales(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_sales)
+
+
+async def _conv_to_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_menu)
+
+
+async def _conv_to_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
+    return await _exit_conv_to_action(update, context, cmd_help)
+
+
+def _menu_navigation_fallbacks() -> list:
+    return [
+        MessageHandler(filters.Regex(f"^{MENU_BTN_PRODUCTS}$"), _conv_to_products),
+        MessageHandler(filters.Regex(f"^{MENU_BTN_PENDING}$"), _conv_to_pending),
+        MessageHandler(filters.Regex(f"^{MENU_BTN_ORDERS}$"), _conv_to_orders),
+        MessageHandler(filters.Regex(f"^{MENU_BTN_PAYMENTS}$"), _conv_to_payments),
+        MessageHandler(filters.Regex(f"^{MENU_BTN_SALES}$"), _conv_to_sales),
+        MessageHandler(filters.Regex(f"^{MENU_BTN_MENU}$"), _conv_to_menu),
+        MessageHandler(filters.Regex(f"^{MENU_BTN_HELP}$"), _conv_to_help),
+    ]
+
+
+async def _post_init(app: Application) -> None:
+    try:
+        await app.bot.set_my_commands(BOT_COMMANDS)
+        await app.bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+    except Exception as exc:
+        logger.warning("Failed to configure Telegram menu button/commands: %s", exc)
+
+
 def build_application() -> Application:
     if not BOT_TOKEN:
         raise RuntimeError("TELEGRAM_BOT_TOKEN is not set.")
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    app = Application.builder().token(BOT_TOKEN).post_init(_post_init).build()
 
     add_product_conv = ConversationHandler(
         entry_points=[
             CommandHandler("addproduct", add_product_start),
             CallbackQueryHandler(add_product_start, pattern="^menu:addproduct$"),
+            MessageHandler(filters.Regex(f"^{MENU_BTN_ADD}$"), add_product_start),
         ],
         states={
             ADD_CATEGORY: [CallbackQueryHandler(add_product_category_button, pattern="^addcat:")],
@@ -1234,7 +1351,7 @@ def build_application() -> Application:
                 CommandHandler("skip", add_product_skip_photo),
             ],
         },
-        fallbacks=[CommandHandler("cancel", add_product_cancel)],
+        fallbacks=[CommandHandler("cancel", add_product_cancel), *_menu_navigation_fallbacks()],
         allow_reentry=True,
     )
 
@@ -1264,11 +1381,13 @@ def build_application() -> Application:
         fallbacks=[
             CommandHandler("cancel", edit_product_cancel),
             CallbackQueryHandler(edit_product_done, pattern=r"^edit_done$"),
+            *_menu_navigation_fallbacks(),
         ],
         allow_reentry=True,
     )
 
     app.add_handler(CommandHandler("start", cmd_start))
+    app.add_handler(CommandHandler("menu", cmd_menu))
     app.add_handler(CommandHandler("help", cmd_help))
     app.add_handler(CommandHandler("orders", cmd_orders))
     app.add_handler(CommandHandler("pending", cmd_pending))
@@ -1277,6 +1396,13 @@ def build_application() -> Application:
     app.add_handler(CommandHandler("sales", cmd_sales))
     app.add_handler(add_product_conv)
     app.add_handler(edit_product_conv)
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_PRODUCTS}$"), cmd_products))
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_PENDING}$"), cmd_pending))
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_ORDERS}$"), cmd_orders))
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_PAYMENTS}$"), cmd_payments))
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_SALES}$"), cmd_sales))
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_MENU}$"), cmd_menu))
+    app.add_handler(MessageHandler(filters.Regex(f"^{MENU_BTN_HELP}$"), cmd_help))
     app.add_handler(CallbackQueryHandler(handle_callback))
     return app
 
