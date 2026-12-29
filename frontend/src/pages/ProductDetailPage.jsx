@@ -83,14 +83,18 @@ export default function ProductDetailPage() {
   const activeImg = images[selectedImage];
   const isAvailable = product.availability_status === 'available' && product.stock_quantity > 0;
 
+  const siteUrl = (
+    import.meta.env.VITE_SITE_URL || 'https://aastu-thrifts-web-g848.onrender.com'
+  ).replace(/\/+$/, '');
+
   const productSchema = {
     '@context': 'https://schema.org',
     '@graph': [
       {
         '@type': 'BreadcrumbList',
         itemListElement: [
-          { '@type': 'ListItem', position: 1, name: 'Home', item: 'https://aastuthrifts.com/' },
-          { '@type': 'ListItem', position: 2, name: 'Shop', item: 'https://aastuthrifts.com/shop' },
+          { '@type': 'ListItem', position: 1, name: 'Home', item: `${siteUrl}/` },
+          { '@type': 'ListItem', position: 2, name: 'Shop', item: `${siteUrl}/shop` },
           { '@type': 'ListItem', position: 3, name: product.name },
         ],
       },
@@ -113,6 +117,7 @@ export default function ProductDetailPage() {
         description={product.description?.slice(0, 155)}
         canonicalPath={`/products/${product.slug}`}
         ogType="product"
+        ogImage={activeImg?.image_url || undefined}
         structuredData={productSchema}
       />
 
